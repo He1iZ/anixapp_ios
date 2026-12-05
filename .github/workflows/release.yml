@@ -2,7 +2,9 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    # Бета-теги (v0.1.68-beta.1) — только iOS IPA (build-ios.yml): десктопные сборки
+    # не нужны, а generate_release_notes перезаписал бы описание iOS-беты.
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
   contents: write
