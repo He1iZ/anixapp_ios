@@ -743,7 +743,7 @@
     } catch (err) {
       if (myGen !== episodeLoadGen) return;
       if (err instanceof Error && err.message === 'resolve-deadline') {
-        showError('', 'Источник не отвечает — серия не загрузилась. Выберите другой источник, например Kodik или Studio Band');
+        showError('', 'Источник не отвечает — серия не загрузилась. Выберите другой возможный источник, например Kodik');
       } else {
         showError('', 'Не удалось загрузить серию');
       }
