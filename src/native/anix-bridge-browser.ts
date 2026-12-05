@@ -6,7 +6,7 @@ import { ANIXART_UA, attachAnixErrorMessages, enrichAnixError } from './anix-err
 import { isTvBuild } from '../platform/tv';
 import { tvBridgeInvokeUrl } from '../constants/tv-bridge';
 import { createCustomSources } from '../../electron/lib/custom-sources.mjs';
-import { iosSourceFetcher, iosSupportsExternalSources, isIosNative } from './capacitor-fetch';
+import { capEpisodeQualityForIos, iosSourceFetcher, iosSupportsExternalSources, isIosNative } from './capacitor-fetch';
 
 /**
  * Внешние источники озвучек (Shikimori/YummyAnime/AnimeLib/студии).
@@ -729,18 +729,24 @@ export function createBrowserAnixBridge() {
       if (!externalSourcesEnabled) return release.getDubberSources(id, dub);
       return customSources.getDubberSources(release, id, dub);
     }),
-    'anix:getEpisodes': h((c, releaseId, dubberId, sourceId, sort = 1) => {
+    'anix:getEpisodes': h(async (c, releaseId, dubberId, sourceId, sort = 1) => {
       const id = toPositiveInt(releaseId);
       const dub = toPositiveInt(dubberId);
       const source = toPositiveInt(sourceId);
       if (id == null || dub == null || source == null) return { episodes: [] };
-      return customSources.getEpisodes(c.getClient().endpoints.release, id, dub, source, sort);
+      const res = await customSources.getEpisodes(c.getClient().endpoints.release, id, dub, source, sort);
+      // iOS: бейдж качества в списке серий не должен обещать 4K (capEpisodeQualityForIos)
+      if (Array.isArray(res?.episodes)) res.episodes = res.episodes.map(capEpisodeQualityForIos);
+      return res;
     }),
-    'anix:getEpisode': h((c, releaseId, sourceId, episodePosition, preferEmbed) => {
+    'anix:getEpisode': h(async (c, releaseId, sourceId, episodePosition, preferEmbed) => {
       const id = toPositiveInt(releaseId);
       const source = toPositiveInt(sourceId);
       if (id == null || source == null) return { episode: null };
-      return customSources.getEpisode(c.getClient().endpoints.release, id, source, episodePosition, preferEmbed === true);
+      const res = await customSources.getEpisode(c.getClient().endpoints.release, id, source, episodePosition, preferEmbed === true);
+      // iOS: 4K-потоки (AnimeLib и др.) висят в бесконечной загрузке — максимум 1080p
+      if (res?.episode) res.episode = capEpisodeQualityForIos(res.episode);
+      return res;
     }),
     'anix:getEpisodeUpdates': h((c, releaseId, page = 0) =>
       c.getClient().endpoints.release.episodeUpdates?.(toPositiveInt(releaseId), page)),

@@ -108,6 +108,51 @@ export function iosSupportsExternalSources(): boolean {
 }
 
 /**
+ * Потолок качества видео на iOS (высота кадра). 4K-потоки внешних источников (AnimeLib и др.)
+ * на iPhone висят в бесконечной загрузке: A13 и старше не декодируют AV1 аппаратно,
+ * а 4K-CDN часто не отдаёт сегменты. Ограничиваем список качеств и авто-выбор 1080p —
+ * даже если пользователь выбрал 4K, играет максимум 1080p. Одна точка, как IOS_MIN_EXTERNAL_SOURCES.
+ */
+export const IOS_MAX_VIDEO_HEIGHT = 1080;
+
+type EpisodeQualityFields = {
+  url?: string;
+  qualityMap?: Record<string, string>;
+  currentQuality?: string | number;
+  max_quality?: number;
+};
+
+/** Отсекает качества выше IOS_MAX_VIDEO_HEIGHT и перевыбирает текущее/URL. Не iOS — без изменений. */
+export function capEpisodeQualityForIos<T extends EpisodeQualityFields | null | undefined>(episode: T): T {
+  if (!episode || !isIosNative()) return episode;
+  const height = (q: unknown) => Number.parseInt(String(q ?? ''), 10) || 0;
+  const map = episode.qualityMap;
+  if (map && Object.keys(map).length > 0) {
+    const allowed = Object.entries(map).filter(([q]) => height(q) > 0 && height(q) <= IOS_MAX_VIDEO_HEIGHT);
+    // Все качества выше потолка — не выхолащиваем эпизод, оставляем как есть
+    if (allowed.length > 0 && allowed.length < Object.keys(map).length) {
+      const capped = Object.fromEntries(allowed);
+      const cur = String(episode.currentQuality ?? '');
+      const keepCurrent = capped[cur] != null && height(cur) <= IOS_MAX_VIDEO_HEIGHT;
+      const best = keepCurrent
+        ? cur
+        : allowed.map(([q]) => q).sort((a, b) => height(b) - height(a))[0];
+      return {
+        ...episode,
+        qualityMap: capped,
+        currentQuality: best,
+        url: capped[best] ?? episode.url,
+        ...(episode.max_quality ? { max_quality: Math.min(episode.max_quality, height(best)) } : {}),
+      };
+    }
+  }
+  if (episode.max_quality && episode.max_quality > IOS_MAX_VIDEO_HEIGHT) {
+    return { ...episode, max_quality: IOS_MAX_VIDEO_HEIGHT };
+  }
+  return episode;
+}
+
+/**
  * Обёртка WebView-fetch: не дольше timeoutMs, ошибка TimeoutError по истечении.
  * signal вызывающего (если был) объединяется с таймером вручную — AbortSignal.any есть не везде.
  */
