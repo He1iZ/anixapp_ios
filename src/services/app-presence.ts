@@ -46,6 +46,8 @@ function installId(): string {
 
 function platform(): string {
   if (isTvBuild()) return 'android-tv';
+  const capPlatform = (window as unknown as { Capacitor?: { getPlatform?: () => string } }).Capacitor?.getPlatform?.();
+  if (capPlatform === 'ios') return 'ios';
   if (isMobileMode() || isCapacitorNative()) return 'android';
   const p = window.electron?.platform;
   if (p === 'win32') return 'windows';

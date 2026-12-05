@@ -22,6 +22,14 @@ const config: CapacitorConfig = {
     // Отладка WebView по chrome://inspect — только по явному флагу сборки (в релизе выключена)
     webContentsDebuggingEnabled: process.env.ANIXAPP_DEBUG_WEBVIEW === '1',
   },
+  // Как и мобильный Android: интерфейс сам рисует под системными панелями (safe-area в CSS)
+  ios: {
+    path: 'ios',
+    contentInset: 'never',
+    allowsLinkPreview: false,
+    // Видео внутри страницы, без принудительного полноэкранного плеера iOS
+    preferredContentMode: 'mobile',
+  },
   server: {
     androidScheme: 'https',
     ...(remoteUrl

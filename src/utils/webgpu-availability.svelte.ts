@@ -100,6 +100,9 @@ function gpuAdapterUnavailableReason(chromiumMajor: number | null): string {
 
 function missingWebGpuApiReason(chromiumMajor: number | null): string {
   if (isCapacitorNative()) {
+    if ((window as unknown as { Capacitor?: { getPlatform?: () => string } }).Capacitor?.getPlatform?.() === 'ios') {
+      return 'WebGPU в WKWebView появится в iOS 26+. Обновите iOS или смотрите без Anime4K';
+    }
     if (chromiumMajor != null) {
       return `WebView Chrome ${chromiumMajor} — для WebGPU нужен 121+. Обновите в Play Store`;
     }

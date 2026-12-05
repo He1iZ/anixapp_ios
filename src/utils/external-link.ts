@@ -189,6 +189,8 @@ export async function openExternalInBrowser(url: string): Promise<void> {
     await Promise.resolve(window.electron.openExternal(safe));
     return;
   }
+  // iOS WKWebView (Capacitor): window.open сам открывает системный браузер
+  // (WebViewDelegationHandler.createWebViewWith → UIApplication.shared.open)
   window.open(safe, '_blank', 'noopener,noreferrer');
 }
 

@@ -1,0 +1,49 @@
+# iOS IPA (без подписи) — Capacitor, macOS-раннер.
+#
+# Подпись сертификатом разработчика делается вручную после скачивания артефакта
+# (Sideloadly / iOS App Signer / feather): в репозитории нет и не должно быть сертификатов.
+#
+# Запуск: вручную (Actions → Build iOS IPA → Run workflow) или push в main,
+# затрагивающий мобильную часть.
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'ios/**'
+      - 'scripts/build-ios.mjs'
+      - 'capacitor.config.ts'
+      - 'package.json'
+      - 'yarn.lock'
+      - '.github/workflows/build-ios.yml'
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: yarn
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app || sudo xcode-select -s /Applications/Xcode.app
+
+      - run: yarn install --frozen-lockfile
+
+      - name: Build unsigned IPA
+        run: node scripts/build-ios.mjs --xcode
+        env:
+          ANIXART_PROXY_APP_KEY: ${{ secrets.ANIXART_PROXY_APP_KEY }}
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anixapp-ios-unsigned
+          path: release/*-unsigned.ipa
+          if-no-files-found: error

@@ -1,11 +1,14 @@
 /**
  * Приложение рисует под системными панелями, поэтому цвет их значков зависит от темы приложения,
  * а не от темы системы: светлая тема AnixApp при тёмной системе иначе оставила бы светлые значки на светлом фоне.
+ * Android — свой плагин SystemBars; iOS — официальный @capacitor/status-bar (тот же setStyle({ style })).
  */
 type BarsPlugin = { setStyle: (o: { style: 'DARK' | 'LIGHT' }) => Promise<void> };
 
 function plugin(): BarsPlugin | undefined {
-  return (window as unknown as { Capacitor?: { Plugins?: { SystemBars?: BarsPlugin } } }).Capacitor?.Plugins?.SystemBars;
+  const plugins = (window as unknown as { Capacitor?: { Plugins?: { SystemBars?: BarsPlugin; StatusBar?: BarsPlugin } } })
+    .Capacitor?.Plugins;
+  return plugins?.SystemBars ?? plugins?.StatusBar;
 }
 
 /** Фон страницы как его видит браузер: тема может задавать его и hex, и через color-mix. */
@@ -29,6 +32,11 @@ export function forceDarkSystemBars(on: boolean): void {
 export function bindSystemBarsToTheme(): void {
   const bars = plugin();
   if (!bars) return;
+  // iOS: панель всегда видна поверх контента (overlay) — как прозрачная строка состояния Android
+  const cap = (window as unknown as { Capacitor?: { getPlatform?: () => string; Plugins?: { StatusBar?: { setOverlaysWebView?: (o: { overlay: boolean }) => Promise<void> } } } }).Capacitor;
+  if (cap?.getPlatform?.() === 'ios') {
+    void cap.Plugins?.StatusBar?.setOverlaysWebView?.({ overlay: true }).catch(() => {});
+  }
   let last = '';
   const sync = () => {
     // В Capacitor DARK — панель с тёмным фоном, то есть светлые значки
