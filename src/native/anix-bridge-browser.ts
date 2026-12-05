@@ -9,6 +9,15 @@ import { createCustomSources } from '../../electron/lib/custom-sources.mjs';
 
 const customSources = createCustomSources();
 
+/**
+ * iOS (WKWebView): GET-запросы CapacitorHttp уходят через нативный прокси, который игнорирует
+ * AbortSignal.timeout и redirect:'error' — зависший сторонний API (shikimori/yani/animelib)
+ * держит весь getDubbers в «Загрузка озвучек…» до 10 минут. Поэтому на iOS список озвучек
+ * берём напрямую из официального Anixart API (он же работает в каталоге), без внешних источников.
+ */
+const isIosNative = typeof window !== 'undefined'
+  && (window as unknown as { Capacitor?: { getPlatform?: () => string } }).Capacitor?.getPlatform?.() === 'ios';
+
 const CONFIG_KEY = 'anixapp.native.config';
 const ACCOUNTS_KEY = 'anixapp.native.accounts';
 const CUSTOM_TAB_KEY = 'anixapp.homeCustomFilters';
@@ -702,7 +711,10 @@ export function createBrowserAnixBridge() {
     'anix:getDubbers': h((c, releaseId) => {
       const id = toPositiveInt(releaseId);
       if (id == null) return { types: [] };
-      return customSources.getDubbers(c.getClient().endpoints.release, id);
+      const release = c.getClient().endpoints.release;
+      // iOS: только официальный API — внешние источники могут зависнуть в нативном fetch-прокси
+      if (isIosNative) return release.getDubbers(id);
+      return customSources.getDubbers(release, id);
     }),
     'anix:typeAll': h((c) => c.getClient().endpoints.type.types()),
     'anix:typePin': h((c, releaseId, typeId) => c.getClient().endpoints.type.pin(toPositiveInt(releaseId), toPositiveInt(typeId))),
@@ -711,7 +723,10 @@ export function createBrowserAnixBridge() {
       const id = toPositiveInt(releaseId);
       const dub = toPositiveInt(dubberId);
       if (id == null || dub == null) return { sources: [] };
-      return customSources.getDubberSources(c.getClient().endpoints.release, id, dub);
+      const release = c.getClient().endpoints.release;
+      // iOS: внешние озвучки не показываются в getDubbers — источники только официальные
+      if (isIosNative) return release.getDubberSources(id, dub);
+      return customSources.getDubberSources(release, id, dub);
     }),
     'anix:getEpisodes': h((c, releaseId, dubberId, sourceId, sort = 1) => {
       const id = toPositiveInt(releaseId);
