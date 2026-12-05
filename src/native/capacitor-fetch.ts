@@ -108,6 +108,16 @@ export function iosSupportsExternalSources(): boolean {
 }
 
 /**
+ * HLS в WKWebView через hls.js требует ManagedMediaSource (iOS 17.1+).
+ * На iOS 15–17.0 MSE нет — остаётся нативный <video src> (Kodik mp4 играет, HLS-CDN может не пойти).
+ * Проверяем сам API, версия — только запасной ориентир; после обновления iOS всё включается само.
+ */
+export function iosSupportsMseHls(): boolean {
+  if (!isIosNative()) return true;
+  return typeof window !== 'undefined' && 'ManagedMediaSource' in window;
+}
+
+/**
  * Потолок качества видео на iOS (высота кадра). 4K-потоки внешних источников (AnimeLib и др.)
  * на iPhone висят в бесконечной загрузке: A13 и старше не декодируют AV1 аппаратно,
  * а 4K-CDN часто не отдаёт сегменты. Ограничиваем список качеств и авто-выбор 1080p —

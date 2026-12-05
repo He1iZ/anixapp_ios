@@ -1,5 +1,6 @@
 import Hls from 'hls.js';
 import { isDashUrl, isHlsUrl } from '../_utils';
+import { iosSupportsMseHls } from '../../../native/capacitor-fetch';
 import { buildHlsConfig } from './hls-media-context';
 
 type VideoWithHls = HTMLVideoElement & {
@@ -311,6 +312,15 @@ export function swapMediaSource(
   // Android TV WebView: MSE/hls.js часто даёт чёрный кадр при живом currentTime.
   // Нативный HLS в <video src> — тот же путь, что у старого Anixholy APK.
   const wantHls = isHlsUrl(url) && Hls.isSupported() && !preferNativeHls();
+
+  // iOS 15–17.0: ManagedMediaSource нет (появился в 17.1), hls.js нечем играть HLS.
+  // Без этой проверки <video src=m3u8> висит в бесконечной загрузке — сразу сообщаем
+  // и пробуем fallback (mp4-источник/iframe), как при фатальной ошибке сети.
+  if (wantHls && !iosSupportsMseHls()) {
+    detachHls(video);
+    setTimeout(() => handlers.onFatal?.('fallback'), 0);
+    return { reused: false, isHls: false };
+  }
   const existing = getAttachedHls(video);
 
   if (wantHls) {
