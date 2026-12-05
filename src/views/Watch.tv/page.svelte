@@ -5,7 +5,7 @@
   import { navigate } from '../../stores/navigation';
   import { PlayerCore } from '../Watch/core/PlayerCore';
   import { getFluoPlayer, installWindowFluo } from '../../fluo';
-  import { allowsIframeFallback, toCorsSafePlayUrl, userPlaybackError } from '../Watch/_utils';
+  import { allowsIframeFallback, toCorsSafePlayUrl, unsupportedMediaMessage, userPlaybackError } from '../Watch/_utils';
   import {
     buildTimelineSausages,
     clampSkipMarksToDuration,
@@ -656,8 +656,12 @@
       syncPlaybackRate: () => {
         if (videoEl) videoEl.playbackRate = playbackRate;
       },
-      onFallback: () => {
+      onFallback: (reason) => {
         switching = false;
+        if (reason) {
+          showError(core.origEpUrl || nextUrl, unsupportedMediaMessage(reason));
+          return;
+        }
         if (core.origEpUrl && allowsIframeFallback(core.origEpUrl)) {
           applyMedia(core.origEpUrl, false, nextEp, seekTime, initialPaused);
           return;

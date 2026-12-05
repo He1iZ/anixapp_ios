@@ -13,7 +13,7 @@
   import type { StreamQuality } from '../Watch/core/hls-engine';
   import { refererForMediaUrl } from '../Watch/core/hls-media-context';
   import { getFluoPlayer, installWindowFluo } from '../../fluo';
-  import { allowsIframeFallback, backupMediaProxyUrl, toCorsSafePlayUrl, userPlaybackError } from '../Watch/_utils';
+  import { allowsIframeFallback, backupMediaProxyUrl, toCorsSafePlayUrl, unsupportedMediaMessage, userPlaybackError } from '../Watch/_utils';
   import {
     buildTimelineSausages,
     clampSkipMarksToDuration,
@@ -646,8 +646,14 @@
           currentQuality = 'auto';
         }
       },
-      onFallback: () => {
+      onFallback: (reason) => {
         switching = false;
+        // Кодек/контейнер не поддерживается устройством — ретраи и iframe не помогут,
+        // сразу показываем причину и просим выбрать другой источник.
+        if (reason) {
+          showError(core.origEpUrl || nextUrl, unsupportedMediaMessage(reason));
+          return;
+        }
         if (retryThroughProxy(videoEl?.currentTime ?? seekTime, videoEl?.paused ?? initialPaused)) return;
         if (!isCustomSourceId(sourceId) && core.origEpUrl && allowsIframeFallback(core.origEpUrl)) {
           applyMedia(core.origEpUrl, false, nextEpPos, seekTime, initialPaused);
@@ -703,7 +709,16 @@
     switching = true;
     sheet = null;
     try {
-      let episode: Episode | undefined = (await api.getEpisode(rId, sId, nextEpPos))?.episode;
+      // Жёсткий потолок этапа резолва: мост может молчать (AnimeLib и др.) —
+      // не держим спиннер вечно, выходим к выбору источника с причиной.
+      const withDeadline = <T,>(p: Promise<T>, ms: number): Promise<T> => {
+        let timer = 0;
+        const timeout = new Promise<never>((_, reject) => {
+          timer = window.setTimeout(() => reject(new Error('resolve-deadline')), ms);
+        });
+        return Promise.race([p, timeout]).finally(() => window.clearTimeout(timer)) as Promise<T>;
+      };
+      let episode: Episode | undefined = (await withDeadline(api.getEpisode(rId, sId, nextEpPos), 20_000))?.episode;
       if (!episode?.url && dubberId) {
         const list = episodes.length ? episodes : await loadEpisodesList();
         episode = list.find((row) => row.position === nextEpPos);
@@ -713,7 +728,7 @@
         return;
       }
       core.setOrigEpisodeUrl(episode.url);
-      const resolved = await core.resolve(episode.url, episode.iframe);
+      const resolved = await withDeadline(core.resolve(episode.url, episode.iframe), 15_000);
       if (myGen !== episodeLoadGen) return;
       skipDismissedKind = null;
       skipMarks = normalizeSkipMarks(resolved.skip);
@@ -725,8 +740,13 @@
       currentQuality = episode.currentQuality || resolved.currentQuality || 'auto';
       applyMedia(resolved.playUrl, resolved.useVideo, nextEpPos, seekTime, initialPaused);
       void window.anixApi?.history?.markWatched?.(rId, sId, nextEpPos);
-    } catch {
-      if (myGen === episodeLoadGen) showError('', 'Не удалось загрузить серию');
+    } catch (err) {
+      if (myGen !== episodeLoadGen) return;
+      if (err instanceof Error && err.message === 'resolve-deadline') {
+        showError('', 'Источник не отвечает — серия не загрузилась. Выберите другой источник, например Kodik или Studio Band');
+      } else {
+        showError('', 'Не удалось загрузить серию');
+      }
     }
   }
 
@@ -804,7 +824,10 @@
       releaseId,
       sourceId,
       syncPlaybackRate: () => { if (videoEl) videoEl.playbackRate = playbackRate; },
-      onFallback: () => {},
+      onFallback: (reason) => {
+        // Смена качества на неподдерживаемый кодек — сообщаем и остаёмся на прежнем.
+        if (reason) showError(playUrl, unsupportedMediaMessage(reason));
+      },
       onReresolve: () => {},
       onWatchdogReresolve: async () => null,
     });
@@ -1180,8 +1203,8 @@
     <div class="mw__error" role="alert">
       <p>{errorText}</p>
       <div class="mw__error-actions">
-        <button type="button" class="mw__btn mw__btn--fill" onclick={() => void loadEpisode(ep)}>Повторить</button>
-        <button type="button" class="mw__btn" onclick={goBack}>Назад</button>
+        <button type="button" class="mw__btn mw__btn--fill" onclick={goBack}>Выбрать другой источник</button>
+        <button type="button" class="mw__btn" onclick={() => void loadEpisode(ep)}>Повторить</button>
       </div>
     </div>
   {/if}

@@ -14,7 +14,7 @@ type VideoWithHls = HTMLVideoElement & {
   _hlsLastKickAt?: number;
 };
 
-export type HlsFatalKind = 'recover' | 'reresolve' | 'fallback';
+export type HlsFatalKind = 'recover' | 'reresolve' | 'fallback' | 'unsupported';
 
 export type StreamQuality = {
   heights: string[];
@@ -24,7 +24,8 @@ export type StreamQuality = {
 export interface SwapMediaHandlers {
   onStreamQuality?: (quality: StreamQuality) => void;
   onReady?: () => void;
-  onFatal?: (kind: HlsFatalKind) => void;
+  /** 'unsupported' — кодек/контейнер не поддерживается устройством: сразу к выбору источника, без ретраев. */
+  onFatal?: (kind: HlsFatalKind, reason?: string) => void;
   /** Soft reconnect in progress (network backoff / stall kick). */
   onReconnect?: (active: boolean) => void;
   /** Полностью пересоздать HLS — иначе старый кадр остаётся в <video> и Anime4K «залипает». */
@@ -43,6 +44,25 @@ const NUDGE_DETAILS = new Set<string>([
   Hls.ErrorDetails.BUFFER_NUDGE_ON_STALL,
   Hls.ErrorDetails.BUFFER_SEEK_OVER_HOLE,
 ]);
+
+/**
+ * Кодеки, которые это устройство не декодирует. AV1 на iOS — только iPhone 15 Pro+ (A17 Pro),
+ * VP9/VP8 iOS не умеет вовсе; софтверного декода в WKWebView нет → бесконечная загрузка
+ * вместо ошибки. Проверяем по CODECS из манифеста до загрузки сегментов (hls.js).
+ */
+export function unsupportedCodecReason(codecs: Array<string | undefined>): string | null {
+  const list = codecs.filter(Boolean).map((c) => String(c).toLowerCase());
+  if (!list.length || typeof document === 'undefined') return null;
+  const isIos = (window as unknown as { Capacitor?: { getPlatform?: () => string } }).Capacitor?.getPlatform?.() === 'ios';
+  if (!isIos) return null;
+  const probe = document.createElement('video');
+  for (const codec of list) {
+    if (/^(av01|av1|vp0?9|vp8)/.test(codec) && probe.canPlayType(`video/mp4; codecs="${codec}"`) === '') {
+      return /^av/.test(codec) ? 'AV1' : 'VP9';
+    }
+  }
+  return null;
+}
 
 export function getAttachedHls(video: HTMLVideoElement): Hls | undefined {
   return (video as VideoWithHls)._hls;
@@ -118,6 +138,14 @@ function bindHlsHandlers(hls: Hls, video: HTMLVideoElement, handlers: SwapMediaH
 
   const onReady = () => {
     if (el._hlsGen !== gen) return;
+    // Кодек из манифеста не поддерживается устройством (AV1/VP9 на iOS) — сегменты не тянем,
+    // сразу сообщаем наверх: плеер выйдет к выбору источника с понятной причиной.
+    const badCodec = unsupportedCodecReason(hls.levels.flatMap((l) => [l.videoCodec, l.audioCodec]));
+    if (badCodec) {
+      try { hls.stopLoad(); } catch { /* ignore */ }
+      handlers.onFatal?.('unsupported', badCodec);
+      return;
+    }
     handlers.onReconnect?.(false);
     const byHeight = new Map<string, number>();
     hls.levels.forEach((level, index) => {
@@ -217,6 +245,13 @@ function bindHlsHandlers(hls: Hls, video: HTMLVideoElement, handlers: SwapMediaH
 
   const onError = (_evt: string, data: { fatal: boolean; type: string; details?: string }) => {
     if (el._hlsGen !== gen) return;
+    // Кодек не поддерживается MSE этого устройства — ретраи бесполезны, сразу к выбору источника.
+    if (data.details === Hls.ErrorDetails.BUFFER_INCOMPATIBLE_CODECS_ERROR
+      || data.details === Hls.ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR
+      || data.details === Hls.ErrorDetails.BUFFER_ADD_CODEC_ERROR) {
+      handlers.onFatal?.('unsupported', 'кодек');
+      return;
+    }
     if (!data.fatal) {
       // Gap nudges are non-fatal by design — recoverMediaError flushes MSE and
       // often reloads from the wrong place (black screen / OP flash / seg-1).
@@ -318,7 +353,7 @@ export function swapMediaSource(
   // и пробуем fallback (mp4-источник/iframe), как при фатальной ошибке сети.
   if (wantHls && !iosSupportsMseHls()) {
     detachHls(video);
-    setTimeout(() => handlers.onFatal?.('fallback'), 0);
+    setTimeout(() => handlers.onFatal?.('unsupported', 'HLS'), 0);
     return { reused: false, isHls: false };
   }
   const existing = getAttachedHls(video);

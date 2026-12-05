@@ -17,7 +17,7 @@ export type PlayerCorePlayOpts = {
   initialPaused?: boolean;
   volume: number;
   muted?: boolean;
-  onFallback: () => void;
+  onFallback: (reason?: string) => void;
   onReresolve: (savedTime: number, wasPaused: boolean) => void;
   onWatchdogReresolve: () => Promise<{ url: string; useVideo: boolean } | null>;
   /** Soft mid-watch reconnect (HLS backoff / stall). */
@@ -34,6 +34,8 @@ const STALL_TICK_MS = 6_000;
 const PROGRESSIVE_WAIT_MS = 10_000;
 /** Soft stall kicks before full reresolve (× STALL_TICK_MS). */
 const STALL_SOFT_TICKS = 2;
+/** Жёсткий потолок старта: ни один источник не держит «Загрузку» дольше — выход к выбору с причиной. */
+const START_DEADLINE_MS = 30_000;
 
 export class PlayerCore {
   video: HTMLVideoElement | null = null;
@@ -122,14 +124,15 @@ export class PlayerCore {
       video.addEventListener('canplay', restoreTime, { once: true, signal });
     }
 
+    let fatalReason: string | undefined;
     const fallback = () => {
       if (myGen !== this.wdGen) return;
       opts.onReconnect?.(false);
       if (isLocal) {
-        opts.onFallback();
+        opts.onFallback(fatalReason);
         return;
       }
-      if (this.origEpUrl) opts.onFallback();
+      if (this.origEpUrl) opts.onFallback(fatalReason);
     };
 
     const silentReresolve = () => {
@@ -158,9 +161,13 @@ export class PlayerCore {
         if (myGen !== this.wdGen) return;
         opts.onReconnect?.(active);
       },
-      onFatal: (kind) => {
+      onFatal: (kind, reason) => {
         if (myGen !== this.wdGen) return;
-        if (kind === 'reresolve') {
+        if (kind === 'unsupported') {
+          // Кодек/контейнер не поддерживается устройством — ретраи и reresolve бесполезны.
+          fatalReason = reason;
+          fallback();
+        } else if (kind === 'reresolve') {
           silentReresolve();
         } else if (kind === 'fallback') {
           fallback();
@@ -264,6 +271,13 @@ export class PlayerCore {
     let hardErrors = 0;
     video.addEventListener('error', () => {
       if (myGen !== this.wdGen) return;
+      // MEDIA_ERR_SRC_NOT_SUPPORTED (4): контейнер/кодек не поддерживается (mp4 с AV1 и т.п.) —
+      // перезагрузка не поможет, сразу к выбору источника с причиной.
+      if (video.error?.code === 4 /* MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED */) {
+        fatalReason = 'кодек';
+        fallback();
+        return;
+      }
       if (isLocal) {
         fallback();
         return;
@@ -316,6 +330,17 @@ export class PlayerCore {
         }, delay);
       };
       scheduleWd(WD_DELAY_MS);
+
+      // Жёсткий дедлайн старта: CDN молчит / кодек не декодируется без ошибки —
+      // через START_DEADLINE_MS выходим к выбору источника, а не крутим загрузку вечно.
+      const startDeadline = setTimeout(() => {
+        if (myGen !== this.wdGen) return;
+        if (!this.video || this.video.currentTime > 0) return;
+        fatalReason = 'timeout';
+        fallback();
+      }, START_DEADLINE_MS);
+      signal.addEventListener('abort', () => clearTimeout(startDeadline), { once: true });
+      video.addEventListener('playing', () => clearTimeout(startDeadline), { once: true, signal });
     }
   }
 

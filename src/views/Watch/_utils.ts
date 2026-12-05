@@ -53,7 +53,22 @@ export function userPlaybackError(url: string, code?: string | null): string {
   if (isLibriaHtmlEmbed(url) || /libria\.fun|anilibria/i.test(url)) {
     return 'Релиз удалён или недоступен на AniLibria — попробуйте другой источник (например Kodik)';
   }
+  if (/cdnlibs\.org|imglib\.info/i.test(url)) {
+    return 'AnimeLib не отдал видео (формат не поддерживается или CDN недоступен) — выберите другой источник, например Kodik';
+  }
   return 'Не удалось загрузить видео';
+}
+
+/** Причина 'unsupported' из плеера → понятное сообщение с просьбой выбрать другой источник. */
+export function unsupportedMediaMessage(reason?: string): string {
+  if (reason === 'HLS') {
+    return 'Эта версия iOS не поддерживает потоковое видео (HLS). Обновите iOS до 17.1+ или выберите другой источник';
+  }
+  if (reason === 'timeout') {
+    return 'Источник не отвечает — видео не загрузилось за 30 секунд. Выберите другой источник, например Kodik или Studio Band';
+  }
+  const codec = reason && reason !== 'кодек' ? ` (${reason})` : '';
+  return `Видео в формате${codec}, который это устройство не поддерживает. Выберите другой источник — например Kodik или Studio Band`;
 }
 
 /** HTML-страница плеера — нельзя ставить в <video src>. */
