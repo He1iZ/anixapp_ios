@@ -6,17 +6,20 @@ import { ANIXART_UA, attachAnixErrorMessages, enrichAnixError } from './anix-err
 import { isTvBuild } from '../platform/tv';
 import { tvBridgeInvokeUrl } from '../constants/tv-bridge';
 import { createCustomSources } from '../../electron/lib/custom-sources.mjs';
-
-const customSources = createCustomSources();
+import { iosSourceFetcher, iosSupportsExternalSources, isIosNative } from './capacitor-fetch';
 
 /**
- * iOS (WKWebView): GET-запросы CapacitorHttp уходят через нативный прокси, который игнорирует
- * AbortSignal.timeout и redirect:'error' — зависший сторонний API (shikimori/yani/animelib)
- * держит весь getDubbers в «Загрузка озвучек…» до 10 минут. Поэтому на iOS список озвучек
- * берём напрямую из официального Anixart API (он же работает в каталоге), без внешних источников.
+ * Внешние источники озвучек (Shikimori/YummyAnime/AnimeLib/студии).
+ * На iOS GET-прокси CapacitorHttp игнорирует AbortSignal.timeout и redirect:'error' —
+ * без обёртки один зависший API держит весь getDubbers в «Загрузка озвучек…» минутами.
+ * iosSourceFetcher ходит через плагин CapacitorHttp напрямую: кастомные заголовки доходят,
+ * нативные таймауты и disableRedirects работают; недоступный источник просто пропускается.
+ * Порог версии iOS — iosSupportsExternalSources() (capacitor-fetch.ts), сейчас включено на всех.
  */
-const isIosNative = typeof window !== 'undefined'
-  && (window as unknown as { Capacitor?: { getPlatform?: () => string } }).Capacitor?.getPlatform?.() === 'ios';
+const externalSourcesEnabled = iosSupportsExternalSources();
+const customSources = createCustomSources(
+  externalSourcesEnabled && isIosNative() ? { fetcher: iosSourceFetcher(8000) } : {},
+);
 
 const CONFIG_KEY = 'anixapp.native.config';
 const ACCOUNTS_KEY = 'anixapp.native.accounts';
@@ -712,8 +715,7 @@ export function createBrowserAnixBridge() {
       const id = toPositiveInt(releaseId);
       if (id == null) return { types: [] };
       const release = c.getClient().endpoints.release;
-      // iOS: только официальный API — внешние источники могут зависнуть в нативном fetch-прокси
-      if (isIosNative) return release.getDubbers(id);
+      if (!externalSourcesEnabled) return release.getDubbers(id);
       return customSources.getDubbers(release, id);
     }),
     'anix:typeAll': h((c) => c.getClient().endpoints.type.types()),
@@ -724,8 +726,7 @@ export function createBrowserAnixBridge() {
       const dub = toPositiveInt(dubberId);
       if (id == null || dub == null) return { sources: [] };
       const release = c.getClient().endpoints.release;
-      // iOS: внешние озвучки не показываются в getDubbers — источники только официальные
-      if (isIosNative) return release.getDubberSources(id, dub);
+      if (!externalSourcesEnabled) return release.getDubberSources(id, dub);
       return customSources.getDubberSources(release, id, dub);
     }),
     'anix:getEpisodes': h((c, releaseId, dubberId, sourceId, sort = 1) => {
