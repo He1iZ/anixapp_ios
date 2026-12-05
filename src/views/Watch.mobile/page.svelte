@@ -7,7 +7,7 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { isCustomSourceId } from '../../../electron/lib/custom-sources.mjs';
   import { fade } from 'svelte/transition';
-  import { getWatchParams } from '../../router';
+  import { getWatchParams, getPath } from '../../router';
   import { navigate } from '../../stores/navigation';
   import { PlayerCore } from '../Watch/core/PlayerCore';
   import type { StreamQuality } from '../Watch/core/hls-engine';
@@ -844,6 +844,35 @@
     else navigate(releaseId ? `/release/${releaseId}` : '/');
   }
 
+  /**
+   * «Выбрать другой источник» — всегда к странице релиза, с первой попытки.
+   * history.back() после replaceState(null) в applyMedia может молча не шагнуть —
+   * тогда кнопка «не срабатывает». Шагаем только если текущая запись истории знает
+   * маршрут (anix-state); иначе и при неудачном шаге идём напрямую через navigate.
+   */
+  let errorBackPending = false;
+  function chooseOtherSource() {
+    if (errorBackPending) return;
+    errorBackPending = true;
+    const releasePath = releaseId ? `/release/${releaseId}` : '/';
+    const dest = releasePath.split('?')[0];
+    const canStepBack = window.history.length > 1
+      && window.history.state?.anix?.v === 1
+      && window.history.state.anix.path !== '/watch';
+    if (canStepBack) {
+      window.history.back();
+      window.setTimeout(() => {
+        if (!errorBackPending) return;
+        errorBackPending = false;
+        // Шаг истории не довёл до релиза (запись потеряна/страница не сменилась) — идём напрямую.
+        if (getPath() !== dest) navigate(releasePath);
+      }, 400);
+    } else {
+      navigate(releasePath);
+    }
+    window.setTimeout(() => { errorBackPending = false; }, 1500);
+  }
+
   // ── Жесты по видео ───────────────────────────────────────────────────────────────────────
   let pStartX = 0;
   let pStartY = 0;
@@ -1203,8 +1232,8 @@
     <div class="mw__error" role="alert">
       <p>{errorText}</p>
       <div class="mw__error-actions">
-        <button type="button" class="mw__btn mw__btn--fill" onclick={goBack}>Выбрать другой источник</button>
-        <button type="button" class="mw__btn" onclick={() => void loadEpisode(ep)}>Повторить</button>
+        <button type="button" class="mw__btn mw__btn--fill mw__error-btn" onclick={chooseOtherSource}>Выбрать другой источник</button>
+        <button type="button" class="mw__btn mw__error-btn" onclick={() => void loadEpisode(ep)}>Повторить</button>
       </div>
     </div>
   {/if}
@@ -1699,9 +1728,14 @@
   @keyframes mw-spin { to { transform: rotate(360deg); } }
   .mw__error {
     background: rgba(0, 0, 0, 0.85);
+    // Корень .mw — touch-action:none (жесты плеера); WKWebView из-за этого откладывает
+    // синтез click и первый тап по только что появившейся кнопке теряется.
+    touch-action: manipulation;
     p { margin: 0 0 12px; max-width: 460px; font-size: 15px; line-height: 1.4; }
   }
   .mw__error-actions { display: flex; gap: 10px; }
+  // Без backdrop-filter: на свежем composited-слое WebKit промахивается hit-test первого тапа.
+  .mw__error-btn { backdrop-filter: none; touch-action: manipulation; }
 
   .mw__unlock--inert { pointer-events: none; }
   .mw__unlock {

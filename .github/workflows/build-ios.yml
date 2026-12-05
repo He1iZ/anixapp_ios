@@ -21,6 +21,7 @@ on:
       - 'package.json'
       - 'yarn.lock'
       - '.github/workflows/build-ios.yml'
+      - 'docs/ios-release-notes.md'
 
 permissions:
   contents: write
@@ -59,12 +60,13 @@ jobs:
 
       # Тег v* → прикрепить IPA к релизу (создастся, если release.yml ещё не создал).
       # prerelease для бета-тегов (v0.1.68-beta.1); обычный тег — как у десктопного релиза.
-      # Без generate_release_notes: заметки пишет release.yml, здесь только файл IPA.
+      # body_path: описание iOS-беты (устройства/версии iOS) — пишем сами, без generate_release_notes.
       - name: Attach IPA to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: release/*-unsigned.ipa
           prerelease: ${{ contains(github.ref_name, '-') }}
+          body_path: docs/ios-release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
