@@ -1,4 +1,5 @@
 import { isMobileMode } from '../platform/mobile';
+import { isIosNative } from '../native/capacitor-fetch';
 /**
  * Выбор плеера на телефоне («Выберите плеер»): веб-плеер источника, АниксПлеер (наш AnixApp Player по Intent API),
  * встроенный плеер (/watch на hls.js) и сторонний (системный выбор). Настройка хранится локально.
@@ -34,21 +35,37 @@ export interface ExternalLaunchOpts {
 
 const PREFS_KEY = 'anix:mobilePlayerPrefs';
 const DEFAULTS: MobilePlayerPrefs = { kind: 'builtin', ask: true };
+/** iOS: работает только встроенный плеер — по умолчанию он, без диалога выбора. */
+const IOS_DEFAULTS: MobilePlayerPrefs = { kind: 'builtin', ask: false };
+/** Одноразовая миграция старых сохранённых настроек на iOS (до появления встроенного дефолта). */
+const IOS_MIGRATED_KEY = 'anix:iosPlayerDefaultsV1';
 
 export function getMobilePlayerPrefs(): MobilePlayerPrefs {
+  const ios = isIosNative();
+  const defaults = ios ? IOS_DEFAULTS : DEFAULTS;
   try {
     const raw = localStorage.getItem(PREFS_KEY);
-    if (!raw) return { ...DEFAULTS };
+    if (!raw) return { ...defaults };
     const p = JSON.parse(raw) as Partial<MobilePlayerPrefs>;
     const kinds: MobilePlayerKind[] = ['web', 'builtin', 'external'];
     // АниксПлеер убран из списка: у кого он был, откроют его через сторонний плеер
     const saved = (p.kind as string) === 'anix' ? 'external' : p.kind;
-    return {
-      kind: kinds.includes(saved as MobilePlayerKind) ? (saved as MobilePlayerKind) : DEFAULTS.kind,
-      ask: p.ask !== false,
-    };
+    let kind = kinds.includes(saved as MobilePlayerKind) ? (saved as MobilePlayerKind) : defaults.kind;
+    let ask = p.ask !== false;
+    if (ios) {
+      // Сохранённые web/external на iOS не работают — всегда встроенный.
+      kind = 'builtin';
+      // Старые настройки (сохранены до iOS-дефолтов): один раз снимаем «Спрашивать всегда»,
+      // дальше галочку уважаем — пользователь может вернуть её в настройках.
+      if (!localStorage.getItem(IOS_MIGRATED_KEY)) {
+        ask = false;
+        localStorage.setItem(IOS_MIGRATED_KEY, '1');
+        setMobilePlayerPrefs({ kind, ask });
+      }
+    }
+    return { kind, ask };
   } catch {
-    return { ...DEFAULTS };
+    return { ...defaults };
   }
 }
 
