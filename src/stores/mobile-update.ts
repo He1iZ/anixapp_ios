@@ -74,7 +74,9 @@ function compareCore(a: string, b: string): number {
 export function isDifferentVersion(latest: string, current: string): boolean {
   if (!latest || !current) return false;
   if (latest === current) return false;
-  return compareCore(latest, current) >= 0;
+  // Бета с тем же номером (0.1.68-beta.1) собрана из стабильной 0.1.68 — предлагать
+  // «обновление» на неё нельзя: это откат. Обновление — только строго новее по номеру.
+  return compareCore(latest, current) > 0;
 }
 
 function parseRelease(data: Record<string, unknown>): MobileRelease | null {

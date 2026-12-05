@@ -8,7 +8,8 @@
   import { isCustomSourceId } from '../../../electron/lib/custom-sources.mjs';
   import { fade } from 'svelte/transition';
   import { getWatchParams, getPath } from '../../router';
-  import { navigate } from '../../stores/navigation';
+  import { navigate, replacePath } from '../../stores/navigation';
+  import { openWatchModal } from '../../stores/modals';
   import { PlayerCore } from '../Watch/core/PlayerCore';
   import type { StreamQuality } from '../Watch/core/hls-engine';
   import { refererForMediaUrl } from '../Watch/core/hls-media-context';
@@ -845,32 +846,23 @@
   }
 
   /**
-   * «Выбрать другой источник» — всегда к странице релиза, с первой попытки.
-   * history.back() после replaceState(null) в applyMedia может молча не шагнуть —
-   * тогда кнопка «не срабатывает». Шагаем только если текущая запись истории знает
-   * маршрут (anix-state); иначе и при неудачном шаге идём напрямую через navigate.
+   * «Выбрать другой источник» — назад к странице релиза + сразу окно выбора озвучки/источника.
+   * Шагаем по истории (запись /watch могла быть перезаписана replaceState(null) — это не мешает
+   * history.back). Если шаг не случился, заменяем запись /watch через replacePath, а не push:
+   * иначе в истории остаётся дубль и «назад» с тайтла возвращает на экран ошибки.
    */
-  let errorBackPending = false;
   function chooseOtherSource() {
-    if (errorBackPending) return;
-    errorBackPending = true;
-    const releasePath = releaseId ? `/release/${releaseId}` : '/';
-    const dest = releasePath.split('?')[0];
-    const canStepBack = window.history.length > 1
-      && window.history.state?.anix?.v === 1
-      && window.history.state.anix.path !== '/watch';
-    if (canStepBack) {
+    const rId = positiveId(releaseId);
+    const releasePath = rId ? `/release/${rId}` : '/';
+    if (rId) openWatchModal(rId, title);
+    if (window.history.length > 1) {
       window.history.back();
       window.setTimeout(() => {
-        if (!errorBackPending) return;
-        errorBackPending = false;
-        // Шаг истории не довёл до релиза (запись потеряна/страница не сменилась) — идём напрямую.
-        if (getPath() !== dest) navigate(releasePath);
+        if (getPath() === '/watch') replacePath(releasePath);
       }, 400);
     } else {
-      navigate(releasePath);
+      replacePath(releasePath);
     }
-    window.setTimeout(() => { errorBackPending = false; }, 1500);
   }
 
   // ── Жесты по видео ───────────────────────────────────────────────────────────────────────
